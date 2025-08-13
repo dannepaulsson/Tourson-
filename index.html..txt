@@ -1,0 +1,709 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta
+  name="viewport"
+  content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no"
+/>
+<title>Tourson GPS Virtual Caddie</title>
+
+<!-- iPhone / iOS niceties -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="format-detection" content="telephone=no">
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+
+<style>
+:root{
+  --bg:#0e1319;--panel:#141a1f;--line:#233044;--text:#eaf2ff;--muted:#94a3b8;
+  --brand:#59d185;--accent:#6aa7ff;--warn:#fbbf24;
+  --safe-bottom: env(safe-area-inset-bottom, 0);
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;background:#0b1016;color:var(--text);
+  font:16px/1.45 system-ui,-apple-system,Segoe UI,Inter,Roboto;
+  /* Prevent iOS “double-tap to zoom” feel */
+  -webkit-text-size-adjust:100%;
+}
+header{
+  position:sticky;top:0;z-index:10;background:#0c1219cc;
+  border-bottom:1px solid var(--line);backdrop-filter:blur(8px)
+}
+.wrap{max-width:1000px;margin:0 auto;padding:14px 16px}
+.brand{display:flex;gap:10px;align-items:center;font-weight:700}
+.brand i{width:28px;height:28px;border-radius:7px;background:conic-gradient(from 180deg,#59d185,#6aa7ff 40%,#59d185 80%,#59d185);box-shadow:0 0 0 2px #1d2631 inset}
+nav{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+nav button{
+  background:#121823;border:1px solid var(--line);color:#fff;
+  padding:10px 14px;border-radius:12px;cursor:pointer
+}
+nav button.active{border-color:var(--brand)}
+
+.grid{display:grid;gap:14px}
+@media(min-width:900px){.grid{grid-template-columns:360px 1fr}}
+
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.card h3{margin:0;padding:12px 14px;border-bottom:1px solid var(--line);font-size:16px}
+.body{padding:12px 14px}
+
+label{display:block;font-size:13px;color:#cbd5e1;margin:8px 0 6px}
+input,select,textarea{
+  width:100%;padding:12px;border-radius:12px;border:1px solid var(--line);
+  background:#0e141c;color:#fff;font-size:16px; /* 16px prevents iOS zoom */
+}
+textarea{min-height:84px}
+button.btn{
+  display:inline-flex;gap:8px;align-items:center;padding:12px 14px;border-radius:12px;
+  border:1px solid var(--line);background:#121823;color:#fff;cursor:pointer
+}
+.btn.brand{background:linear-gradient(180deg,#2a503a,#1b2f23);border-color:#24412e}
+.btn.danger{background:#2a1717;border-color:#3b2020}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.small{font-size:12px;color:var(--muted)}
+.tag{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line);border-radius:999px;padding:6px 10px;background:#10161d}
+.flex{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+
+#map{
+  /* Use svh (small viewport height) to avoid iOS 100vh browser chrome issue */
+  height:60svh;min-height:320px;border-radius:12px;border:1px solid var(--line)
+}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:10px;border-bottom:1px solid var(--line)} th{text-align:left;color:#a9bad3}
+
+footer{
+  padding:20px 16px calc(20px + var(--safe-bottom));
+  color:#9db1ca;text-align:center
+}
+.list{display:flex;flex-direction:column;gap:8px}
+.item{border:1px solid var(--line);background:#10161d;padding:10px;border-radius:12px}
+.ok{color:#a7f3d0}.warn{color:var(--warn)}.muted{color:var(--muted)}
+
+.map-label{
+  background:#0e141c; color:#eaf2ff; border:1px solid #233044;
+  padding:2px 6px; border-radius:6px; font-size:12px;
+}
+.legend .tag{margin-right:6px}
+
+.banner{
+  background:#2a1b1b;border:1px solid #4b2a2a;color:#ffdede;
+  padding:10px 12px;border-radius:10px;margin:10px 0
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="brand"><i></i> Tourson GPS Virtual Caddie</div>
+    <nav>
+      <button class="active" data-tab="courses">1) Courses</button>
+      <button data-tab="clubs">2) Clubs</button>
+      <button data-tab="hole">3) Hole & Map</button>
+      <button data-tab="play">4) Play</button>
+      <button data-tab="score">Score</button>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <!-- SECURITY BANNER (iOS requires HTTPS for GPS) -->
+  <div id="httpsBanner" class="banner" style="display:none">
+    iPhone requires a <b>secure connection (HTTPS)</b> for GPS. Host this file on GitHub Pages / Netlify,
+    then open the HTTPS link. (Location won’t work from a local <code>file://</code>.)
+  </div>
+
+  <!-- COURSES -->
+  <section data-view="courses" class="grid">
+    <div class="card">
+      <h3>Nearest Courses</h3>
+      <div class="body">
+        <div class="flex">
+          <button class="btn brand" id="findCourses">Use my location</button>
+          <span class="small">Finds golf courses near you (OpenStreetMap).</span>
+        </div>
+        <div class="list" id="courseList" style="margin-top:10px"></div>
+        <div class="small" style="margin-top:8px">Data © OpenStreetMap contributors.</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Selected Course</h3>
+      <div class="body">
+        <div id="selCourse">No course selected.</div>
+        <div class="flex" style="margin-top:8px">
+          <button class="btn" id="scanSite">Scan for course guide</button>
+          <button class="btn" id="openSite">Open website</button>
+        </div>
+        <label style="margin-top:10px">Or paste a course guide URL (PDF/JPG/PNG)</label>
+        <input id="guideUrl" placeholder="https://example.com/course-guide.pdf">
+        <div class="flex" style="margin-top:8px"><button class="btn brand" id="useGuide">Save link</button></div>
+        <div id="guideFound" class="small" style="margin-top:8px"></div>
+        <div class="small muted" style="margin-top:10px">
+          Tip: Auto‑scan needs a tiny proxy (CORS). If not configured, paste a direct link above.
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CLUBS -->
+  <section data-view="clubs" class="grid" style="display:none">
+    <div class="card">
+      <h3>Add / Edit Clubs (TrackMan carry)</h3>
+      <div class="body">
+        <div class="row">
+          <div><label>Club</label><input id="clubName" placeholder="Driver, 7i, PW"></div>
+          <div><label>Carry (m)</label><input id="clubCarry" type="number" min="10" step="1" placeholder="155"></div>
+          <div><label>Total (m, opt)</label><input id="clubTotal" type="number" min="10" step="1" placeholder="165"></div>
+        </div>
+        <div class="flex" style="margin-top:8px">
+          <button class="btn brand" id="addClub">Save Club</button>
+          <button class="btn" id="resetClubs">Clear</button>
+          <span class="small">Use real <b>carry</b> numbers.</span>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Your Bag</h3>
+      <div class="body">
+        <table id="clubTable"><thead><tr><th>Club</th><th>Carry</th><th>Total</th><th></th></tr></thead><tbody></tbody></table>
+      </div>
+    </div>
+  </section>
+
+  <!-- HOLE & MAP -->
+  <section data-view="hole" class="grid" style="display:none">
+    <div class="card">
+      <h3>Create Hole</h3>
+      <div class="body">
+        <div class="row">
+          <div><label>Name</label><input id="holeName" placeholder="Hole 1"></div>
+          <div><label>Par</label><input id="holePar" type="number" min="3" max="6" value="4"></div>
+        </div>
+        <div class="flex" style="margin-top:8px">
+          <button class="btn" id="markTee">Tee = my GPS</button>
+          <button class="btn" id="pinGreen">Pin Green on Map</button>
+          <button class="btn brand" id="saveHole">Save Hole</button>
+        </div>
+        <div class="small" id="holeStatus" style="margin-top:8px;color:#bfe3ff">Tee: – • Green: –</div>
+      </div>
+    </div>
+    <div class="card" style="grid-column:1/-1">
+      <h3>Map</h3>
+      <div class="body"><div id="map"></div></div>
+    </div>
+  </section>
+
+  <!-- PLAY -->
+  <section data-view="play" style="display:none">
+    <div class="grid">
+      <div class="card">
+        <h3>Select Hole & Start</h3>
+        <div class="body">
+          <div class="row">
+            <div><label>Hole</label><select id="playHole"></select></div>
+            <div><label>&nbsp;</label><button class="btn brand" id="startPlay">Load</button></div>
+          </div>
+
+          <div class="flex" style="margin-top:8px">
+            <span class="tag">Remaining: <b id="remain">–</b> m</span>
+            <span class="tag">Wind: <b id="windTag">–</b></span>
+            <span class="tag">Strokes: <b id="strokes">0</b></span>
+            <span class="tag">Par: <b id="parView">–</b></span>
+          </div>
+
+          <div class="small" style="margin-top:6px">Flow: walk to your ball → tap <b>Log Shot (GPS)</b> → suggestion & zones update.</div>
+
+          <div class="flex" style="margin-top:8px">
+            <button class="btn" id="snapGPS">Log Shot (GPS)</button>
+            <button class="btn" id="undoShot">Undo</button>
+            <button class="btn danger" id="finishHole">Hole Out</button>
+          </div>
+
+          <div class="flex legend" style="margin-top:10px">
+            <label style="display:flex;align-items:center;gap:6px">
+              <input type="checkbox" id="showZones"> Show club zones
+            </label>
+            <label style="display:flex;align-items:center;gap:6px">
+              Layup target (m)
+              <input id="layupDist" type="number" min="40" max="140" step="5" value="85" style="width:90px">
+            </label>
+            <span class="tag" style="border-color:#224a2f;background:#12301f">Optimal</span>
+            <span class="tag" style="border-color:#4a4322;background:#302612">Conservative</span>
+            <span class="tag" style="border-color:#4a2222;background:#301212">Aggressive</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Suggestions</h3>
+        <div class="body" id="suggestions"><div class="small muted">Load a hole to see club suggestions.</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SCORE -->
+  <section data-view="score" style="display:none">
+    <div class="card">
+      <h3>Scorecard</h3>
+      <div class="body">
+        <div id="scoreBox" class="grid" style="grid-template-columns:repeat(3,1fr)"></div>
+        <div class="flex" style="margin-top:10px">
+          <span class="tag">Total: <b id="scoreTotal">–</b></span>
+          <span class="tag">Vs Par: <b id="vsPar">–</b></span>
+          <button class="btn" id="resetScores">Reset Scores</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>© Tourson Golf — Virtual Caddie. Data stored locally. OSM © contributors.</footer>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+/* ================== CONFIG ================== */
+// Optional: tiny proxy for cross-site scans (if you add one)
+// const CORS_PROXY = '/.netlify/functions/fetch?url=';
+const CORS_PROXY = '';
+
+/* ================== STATE ================== */
+const S = {
+  clubs: [],
+  holes: [], // {id,name,par,tee:{lat,lon},green:{lat,lon}}
+  scores: {}, // {holeId:{strokes,par,name}}
+  course: null, // {name,lat,lon,website,guide?}
+  round: {holeId:null, current:null, shots:[], strokes:0},
+  wind: {speed:null, dir:null} // m/s, degrees (meteorological)
+};
+const LS = {
+  clubs:'tourson.clubs.v2',
+  holes:'tourson.holes.v2',
+  scores:'tourson.scores.v2',
+  course:'tourson.course.v1',
+};
+const $ = s=>document.querySelector(s);
+
+/* ================== iOS HTTPS CHECK ================== */
+(function httpsGuard(){
+  // iOS requires secure context for geolocation
+  const isSecure = location.protocol === 'https:' || location.hostname === 'localhost';
+  if(!isSecure){
+    document.getElementById('httpsBanner').style.display='';
+  }
+})();
+
+/* ================== TABS ================== */
+document.querySelectorAll('nav button').forEach(btn=>{
+  btn.onclick=()=>{
+    document.querySelectorAll('nav button').forEach(b=>b.classList.remove('active'));
+    document.querySelectorAll('section[data-view]').forEach(v=>v.style.display='none');
+    btn.classList.add('active');
+    document.querySelector(`section[data-view="${btn.dataset.tab}"]`).style.display='';
+    if(btn.dataset.tab==='score') renderScorecard();
+  };
+});
+
+/* ================== MAP ================== */
+let map = L.map('map', {zoomControl:true});
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution:'© OpenStreetMap'}).addTo(map);
+map.setView([59.3293,18.0686], 12); // Stockholm default
+let teeMarker=null, greenMarker=null;
+let zonesLayer = L.featureGroup().addTo(map);
+function clearZones(){ zonesLayer.clearLayers(); }
+
+/* ================== GEO HELPERS ================== */
+function haversine(aLat,aLon,bLat,bLon){
+  const R=6371000, toRad=d=>d*Math.PI/180;
+  const dLat=toRad(bLat-aLat), dLon=toRad(bLon-aLon);
+  const A=Math.sin(dLat/2)**2 + Math.cos(toRad(aLat))*Math.cos(toRad(bLat))*Math.sin(dLon/2)**2;
+  return 2*R*Math.asin(Math.sqrt(A));
+}
+function bearing(aLat,aLon,bLat,bLon){
+  const toRad=d=>d*Math.PI/180, toDeg=r=>r*180/Math.PI;
+  const y=Math.sin(toRad(bLon-aLon))*Math.cos(toRad(bLat));
+  const x=Math.cos(toRad(aLat))*Math.sin(toRad(bLat)) - Math.sin(toRad(aLat))*Math.cos(toRad(bLat))*Math.cos(toRad(bLon-aLon));
+  return (toDeg(Math.atan2(y,x))+360)%360;
+}
+function destPoint(lat, lon, dist, brg){
+  const R=6371000, toRad=d=>d*Math.PI/180, toDeg=r=>r*180/Math.PI;
+  const δ = dist/R, θ = toRad(brg), φ1 = toRad(lat), λ1 = toRad(lon);
+  const sinφ1 = Math.sin(φ1), cosφ1 = Math.cos(φ1);
+  const sinδ = Math.sin(δ), cosδ = Math.cos(δ), sinθ=Math.sin(θ), cosθ=Math.cos(θ);
+  const sinφ2 = sinφ1*cosδ + cosφ1*sinδ*cosθ;
+  const φ2 = Math.asin(sinφ2);
+  const y = sinθ*sinδ*cosφ1;
+  const x = cosδ - sinφ1*sinφ2;
+  const λ2 = λ1 + Math.atan2(y,x);
+  return {lat: toDeg(φ2), lon: ((toDeg(λ2)+540)%360)-180};
+}
+function getGPS(){
+  return new Promise((res,rej)=>{
+    if(!navigator.geolocation) return rej('Geolocation not available');
+    // iOS: must be called after a user gesture (we only call from button clicks)
+    navigator.geolocation.getCurrentPosition(
+      p=>res({lat:p.coords.latitude, lon:p.coords.longitude}),
+      err=>rej(err?.message || 'Location error'),
+      {enableHighAccuracy:true, maximumAge:5000, timeout:15000}
+    );
+  });
+}
+
+/* ================== COURSE MARKERS ================== */
+function setTee(lat,lon){
+  if(teeMarker) map.removeLayer(teeMarker);
+  teeMarker = L.marker([lat,lon], {draggable:false}).addTo(map).bindPopup('Tee');
+  updateHoleStatus();
+}
+function setGreen(lat,lon){
+  if(greenMarker) map.removeLayer(greenMarker);
+  greenMarker = L.marker([lat,lon], {draggable:false, opacity:0.95}).addTo(map).bindPopup('Green');
+  updateHoleStatus();
+}
+document.getElementById('pinGreen').onclick=()=>{
+  alert('Tap the map to place the Green pin.');
+  map.once('click', e=>{ setGreen(e.latlng.lat, e.latlng.lng); });
+};
+
+/* ================== COURSES (OSM) ================== */
+async function getNearbyCourses(lat,lon,km=25){
+  const radius = km*1000;
+  const q = `[out:json][timeout:25];
+    (node["leisure"="golf_course"](around:${radius},${lat},${lon});
+     way["leisure"="golf_course"](around:${radius},${lat},${lon});
+     relation["leisure"="golf_course"](around:${radius},${lat},${lon}););
+    out center tags;`;
+  const res = await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:q});
+  const data = await res.json();
+  return data.elements.map(e=>({
+    id:e.id, name:e.tags?.name||'Unnamed course', website:e.tags?.website||e.tags?.url||null,
+    lat: e.type==='node'? e.lat : e.center?.lat, lon: e.type==='node'? e.lon : e.center?.lon
+  })).filter(c=>c.lat&&c.lon).map(c=>({...c, dist: Math.round(haversine(lat,lon,c.lat,c.lon))}))
+    .sort((a,b)=>a.dist-b.dist).slice(0,20);
+}
+document.getElementById('findCourses').onclick=async ()=>{
+  try{
+    const {lat,lon} = await getGPS();
+    map.setView([lat,lon], 12);
+    const list = await getNearbyCourses(lat,lon,50);
+    const box = document.getElementById('courseList'); box.innerHTML='';
+    if(!list.length){ box.innerHTML='<div class="muted">No courses found nearby.</div>'; return; }
+    list.forEach(c=>{
+      const div=document.createElement('div'); div.className='item';
+      div.innerHTML=`<div style="font-weight:600">${c.name}</div>
+        <div class="small">${(c.dist/1000).toFixed(1)} km • ${c.website?`<a href="${c.website}" target="_blank">website</a>`:'no site'}</div>
+        <div class="flex" style="margin-top:6px"><button class="btn" data-pick="${c.id}">Select</button></div>`;
+      box.appendChild(div);
+    });
+    box.querySelectorAll('[data-pick]').forEach(btn=>{
+      btn.onclick=()=>{
+        const c = list.find(x=>x.id==btn.dataset.pick);
+        S.course = {name:c.name, lat:c.lat, lon:c.lon, website:c.website||null};
+        localStorage.setItem(LS.course, JSON.stringify(S.course));
+        renderSelectedCourse();
+        map.setView([c.lat,c.lon], 14);
+      };
+    });
+  }catch(e){ alert('Location failed. Make sure you opened this over HTTPS and allowed location.'); }
+};
+function renderSelectedCourse(){
+  const el = document.getElementById('selCourse');
+  if(!S.course){ el.textContent='No course selected.'; return; }
+  el.innerHTML = `<div><b>${S.course.name}</b></div>
+    <div class="small">Lat ${S.course.lat.toFixed(5)}, Lon ${S.course.lon.toFixed(5)}</div>
+    <div class="small">${S.course.website? `<a href="${S.course.website}" target="_blank">${S.course.website}</a>` : 'No website on OSM'}</div>`;
+  if(S.course) map.setView([S.course.lat,S.course.lon], 14);
+}
+document.getElementById('openSite').onclick=()=>{ if(S.course?.website) window.open(S.course.website,'_blank'); else alert('No website saved.'); };
+
+/* Auto-scan (best-effort; needs proxy) */
+document.getElementById('scanSite').onclick=async ()=>{
+  if(!S.course?.website){ alert('Select a course with a website first.'); return; }
+  if(!CORS_PROXY){ alert('Auto-scan needs a small proxy. Paste a guide link instead.'); return; }
+  try{
+    const html = await (await fetch(CORS_PROXY+encodeURIComponent(S.course.website))).text();
+    const doc = new DOMParser().parseFromString(html,'text/html');
+    const links=[...doc.querySelectorAll('a[href]')].map(a=>({href:new URL(a.getAttribute('href'), S.course.website).href, text:(a.textContent||'').toLowerCase()}));
+    const want=['yardage','course','guide','banguide','baninformation','scorecard','hole','pdf','map','overview'];
+    const picks = links.filter(l=>{
+      const h=l.href.toLowerCase(); const t=l.text;
+      return (h.endsWith('.pdf')||h.endsWith('.jpg')||h.endsWith('.jpeg')||h.endsWith('.png')||t.includes('pdf'))
+             && want.some(w=>h.includes(w)||t.includes(w));
+    }).slice(0,10);
+    document.getElementById('guideFound').innerHTML = picks.length? 
+      `Found ${picks.length} possible guide links. First: <a href="${picks[0].href}" target="_blank">${picks[0].href}</a>` :
+      'No obvious guide links found. Paste a link manually.';
+    if(picks[0]) document.getElementById('guideUrl').value = picks[0].href;
+  }catch(e){ alert('Scan failed. Paste a direct guide link instead.'); }
+};
+
+/* Save course guide link */
+document.getElementById('useGuide').onclick=()=>{
+  const url = document.getElementById('guideUrl').value.trim();
+  if(!url){ alert('Paste a PDF/JPG/PNG URL.'); return; }
+  S.course = {...S.course, guide:url};
+  localStorage.setItem(LS.course, JSON.stringify(S.course));
+  document.getElementById('guideFound').innerHTML = `Saved guide: <a href="${url}" target="_blank">${url}</a>`;
+};
+
+/* ================== CLUBS ================== */
+function renderClubs(){
+  const tb = document.querySelector('#clubTable tbody'); tb.innerHTML='';
+  S.clubs.sort((a,b)=>a.carry-b.carry);
+  S.clubs.forEach((c,i)=>{
+    const tr=document.createElement('tr');
+    tr.innerHTML=`<td>${c.name}</td><td>${c.carry}</td><td>${c.total??'–'}</td>
+      <td><button class="btn" data-edit="${i}">Edit</button> <button class="btn danger" data-del="${i}">Del</button></td>`;
+    tb.appendChild(tr);
+  });
+  tb.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{ S.clubs.splice(+b.dataset.del,1); saveAll(); renderClubs(); });
+  tb.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{
+    const c=S.clubs[+b.dataset.edit]; document.getElementById('clubName').value=c.name; document.getElementById('clubCarry').value=c.carry; document.getElementById('clubTotal').value=c.total||'';
+    S.clubs.splice(+b.dataset.edit,1); saveAll(); renderClubs();
+  });
+}
+document.getElementById('addClub').onclick=()=>{
+  const name=document.getElementById('clubName').value.trim(), carry=parseInt(document.getElementById('clubCarry').value,10);
+  const total=parseInt(document.getElementById('clubTotal').value,10);
+  if(!name || isNaN(carry)){ alert('Enter club name and carry.'); return; }
+  S.clubs.push({name,carry,total:isNaN(total)?null:total}); document.getElementById('clubName').value=''; document.getElementById('clubCarry').value=''; document.getElementById('clubTotal').value='';
+  saveAll(); renderClubs();
+};
+document.getElementById('resetClubs').onclick=()=>{ if(confirm('Remove all clubs?')){ S.clubs=[]; saveAll(); renderClubs(); } };
+
+/* ================== HOLES ================== */
+function uid(){ return Math.random().toString(36).slice(2,9)+Date.now().toString(36).slice(-4); }
+function updateHoleStatus(){
+  const tee = teeMarker? teeMarker.getLatLng():null;
+  const grn = greenMarker? greenMarker.getLatLng():null;
+  document.getElementById('holeStatus').textContent = `Tee: ${tee? `${tee.lat.toFixed(5)}, ${tee.lng.toFixed(5)}`:'–'} • Green: ${grn? `${grn.lat.toFixed(5)}, ${grn.lng.toFixed(5)}`:'–'}`;
+}
+document.getElementById('markTee').onclick=async ()=>{
+  try{ const {lat,lon}=await getGPS(); setTee(lat,lon); map.setView([lat,lon], 17); }
+  catch(e){ alert('Location failed. Open over HTTPS and allow location.'); }
+};
+document.getElementById('saveHole').onclick=()=>{
+  const name=document.getElementById('holeName').value.trim(), par=parseInt(document.getElementById('holePar').value,10);
+  const tee=teeMarker? teeMarker.getLatLng():null, grn=greenMarker? greenMarker.getLatLng():null;
+  if(!name || isNaN(par) || !tee || !grn){ alert('Set name, par, tee and green.'); return; }
+  const id=uid();
+  S.holes.push({id,name,par,tee:{lat:tee.lat,lon:tee.lng},green:{lat:grn.lat,lon:grn.lng}});
+  saveAll(); renderPlayHoleSelect(); alert('Hole saved.');
+};
+
+/* ================== PLAY ================== */
+function renderPlayHoleSelect(){
+  const sel=document.getElementById('playHole'); sel.innerHTML='';
+  S.holes.forEach(h=>{ const o=document.createElement('option'); o.value=h.id; o.textContent=`${h.name} (Par ${h.par})`; sel.appendChild(o); });
+}
+document.getElementById('startPlay').onclick=async ()=>{
+  const id=document.getElementById('playHole').value; const h=S.holes.find(x=>x.id===id);
+  if(!h){ alert('Select a hole.'); return; }
+  S.round = {holeId:id, current:{lat:h.tee.lat,lon:h.tee.lon}, shots:[], strokes:0};
+  document.getElementById('strokes').textContent='0'; document.getElementById('parView').textContent=h.par;
+  await refreshWind(h.tee.lat,h.tee.lon);
+  updateRemain();
+  renderSuggestions();
+  zonesRebuild();
+  map.setView([h.tee.lat,h.tee.lon], 16);
+};
+document.getElementById('snapGPS').onclick=async ()=>{
+  if(!S.round.holeId) return;
+  try{
+    const pos = await getGPS();
+    const h = S.holes.find(x=>x.id===S.round.holeId);
+    const meters = Math.round(haversine(S.round.current.lat,S.round.current.lon,pos.lat,pos.lon));
+    const shot = {from:{...S.round.current}, to:{...pos}, distance:meters};
+    S.round.shots.push(shot); S.round.current=pos; S.round.strokes++;
+    document.getElementById('strokes').textContent=S.round.strokes;
+    updateRemain(); renderSuggestions(); zonesRebuild();
+  }catch(e){ alert('GPS failed. Check HTTPS and permissions.'); }
+};
+document.getElementById('undoShot').onclick=()=>{
+  if(!S.round.shots.length) return;
+  const last=S.round.shots.pop();
+  S.round.current=last.from; S.round.strokes=Math.max(0,S.round.strokes-1);
+  document.getElementById('strokes').textContent=S.round.strokes;
+  updateRemain(); renderSuggestions(); zonesRebuild();
+};
+document.getElementById('finishHole').onclick=()=>{
+  const h=S.holes.find(x=>x.id===S.round.holeId); if(!h) return;
+  S.scores[h.id]={strokes:Math.max(1,S.round.strokes||1),par:h.par,name:h.name}; saveAll();
+  alert(`Saved ${h.name}: ${S.round.strokes} (${fmtVs(S.round.strokes-h.par)})`);
+  renderScorecard();
+};
+
+function remainToGreen(){
+  const h=S.holes.find(x=>x.id===S.round.holeId); if(!h || !S.round.current) return null;
+  return Math.round(haversine(S.round.current.lat,S.round.current.lon,h.green.lat,h.green.lon));
+}
+function updateRemain(){
+  const r = remainToGreen();
+  document.getElementById('remain').textContent = r==null ? '–' : r;
+}
+
+/* ===== Wind + Suggestion ===== */
+async function refreshWind(lat,lon){
+  try{
+    const url=`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=wind_speed_10m,wind_direction_10m&current=wind_speed_10m,wind_direction_10m`;
+    const data=await (await fetch(url)).json();
+    const sp=data.current?.wind_speed_10m, dir=data.current?.wind_direction_10m;
+    if(sp!=null && dir!=null){ S.wind={speed:sp,dir:dir}; document.getElementById('windTag').textContent=`${sp.toFixed(1)} m/s @ ${Math.round(dir)}°`; }
+    zonesRebuild();
+  }catch(e){ document.getElementById('windTag').textContent='–'; }
+}
+function windAdjustedTarget(remaining, headComponentMs){
+  return Math.max(1, Math.round(remaining + remaining * (headComponentMs * 0.025))); // ~2.5% per m/s
+}
+function bestClub(remaining,headComp){
+  if(!S.clubs.length||!remaining) return null;
+  const target = windAdjustedTarget(remaining, headComp);
+  const sorted=[...S.clubs].sort((a,b)=>a.carry-b.carry);
+  let cand = sorted.find(c=>c.carry>=target) || sorted[sorted.length-1];
+  return {club:cand, target};
+}
+function renderSuggestions(){
+  const box=document.getElementById('suggestions'); box.innerHTML='';
+  const r=remainToGreen(); if(!r){ box.innerHTML='<div class="small muted">No distance yet.</div>'; return; }
+  const h=S.holes.find(x=>x.id===S.round.holeId);
+  const brg = bearing(S.round.current.lat,S.round.current.lon,h.green.lat,h.green.lon);
+
+  if(S.wind.speed!=null && S.wind.dir!=null){
+    const diff = Math.abs(((S.wind.dir+180) - brg + 540)%360 - 180);
+    const comp = S.wind.speed * Math.cos(diff*Math.PI/180);
+    const headComp = -comp; // positive=headwind
+    const pick = bestClub(r, headComp);
+    const alts = [...S.clubs].sort((a,b)=>Math.abs(a.carry-pick.target)-Math.abs(b.carry-pick.target)).slice(0,3);
+    box.innerHTML = `
+      <div class="tag" style="margin-bottom:8px">To pin: <b>${r} m</b> • Wind adj target: <b>${pick.target} m</b></div>
+      <div class="item"><b>Suggested:</b> ${pick.club.name} <span class="small muted">(carry ${pick.club.carry} m)</span></div>
+      <div class="small" style="margin-top:8px">Top matches:</div>
+      ${alts.map(c=>`<div class="small">• ${c.name} — ${c.carry} m</div>`).join('')}
+      <div class="small muted" style="margin-top:8px">Wind adj assumes ~2.5% carry change per m/s head/tail component.</div>`;
+  }else{
+    const sorted=[...S.clubs].sort((a,b)=>a.carry-b.carry);
+    const pick = sorted.find(c=>c.carry>=r) || sorted[sorted.length-1];
+    const alts = [...sorted].sort((a,b)=>Math.abs(a.carry-r)-Math.abs(b.carry-r)).slice(0,3);
+    box.innerHTML = `
+      <div class="tag" style="margin-bottom:8px">To pin: <b>${r} m</b></div>
+      <div class="item"><b>Suggested:</b> ${pick.name} <span class="small muted">(carry ${pick.carry} m)</span></div>
+      <div class="small" style="margin-top:8px">Top matches:</div>
+      ${alts.map(c=>`<div class="small">• ${c.name} — ${c.carry} m</div>`).join('')}
+      <div class="small warn" style="margin-top:8px">No wind data yet.</div>`;
+  }
+}
+
+/* ================== ZONES (cones) ================== */
+function sectorPolygon(center, r, deg, wDeg){
+  const pts = [];
+  const start = deg - wDeg/2, end = deg + wDeg/2, step = Math.max(2, Math.min(6, Math.round(wDeg/15)));
+  for(let a=start; a<=end; a+=step){
+    const p = destPoint(center.lat, center.lon, r, a);
+    pts.push([p.lat,p.lon]);
+  }
+  return L.polygon([[center.lat,center.lon], ...pts, [center.lat,center.lon]]);
+}
+function shotHeading(){
+  const h = S.holes.find(x=>x.id===S.round.holeId);
+  if(!h || !S.round.current) return null;
+  return bearing(S.round.current.lat, S.round.current.lon, h.green.lat, h.green.lon);
+}
+function zonesRebuild(){
+  clearZones();
+  if(!document.getElementById('showZones').checked) return;
+  if(!S.round.holeId || !S.round.current) return;
+
+  const h = S.holes.find(x=>x.id===S.round.holeId);
+  const remaining = remainToGreen(); if(!remaining) return;
+
+  const brg = shotHeading() ?? 0;
+  let headComp = 0;
+  if(S.wind.speed!=null && S.wind.dir!=null){
+    const diff = Math.abs(((S.wind.dir+180) - brg + 540)%360 - 180);
+    const comp = S.wind.speed * Math.cos(diff*Math.PI/180);
+    headComp = -comp; // positive=headwind
+  }
+
+  const target = windAdjustedTarget(remaining, headComp);
+  const ranked = [...S.clubs].sort((a,b)=>Math.abs(a.carry-target)-Math.abs(b.carry-target)).slice(0,6);
+
+  const OPT_TOL = 7;     // ±7 m ~ optimal
+  const OVER_RISK = 12;  // >=12 m long = aggressive
+  const center = {lat:S.round.current.lat, lon:S.round.current.lon};
+  const widthDeg = 24;
+
+  ranked.forEach(c=>{
+    const r = c.carry;
+    const delta = c.carry - target;
+    let color = '#2a503a'; // optimal
+    if (delta < -OPT_TOL) color = '#4a3b12';   // conservative (short)
+    if (delta >= OVER_RISK) color = '#4a2222'; // aggressive (long)
+
+    sectorPolygon(center, r, brg, widthDeg).setStyle({
+      color: color, fillColor: color, fillOpacity: 0.18, weight: 1
+    }).addTo(zonesLayer);
+
+    const tip = destPoint(center.lat, center.lon, r, brg);
+    L.marker([tip.lat, tip.lon], {
+      icon: L.divIcon({className:'map-label', html:`${c.name}<br><span class="small">${c.carry} m</span>`, iconSize:[90,30], iconAnchor:[45,16]})
+    }).addTo(zonesLayer);
+  });
+
+  // Optional layup cone/ring
+  const lay = parseInt(document.getElementById('layupDist').value,10);
+  if(!isNaN(lay) && lay>30){
+    const layColor = '#224a6b';
+    sectorPolygon(center, lay, brg, 70).setStyle({
+      color: layColor, fillColor: layColor, fillOpacity: 0.12, weight: 1, dashArray:'4,4'
+    }).addTo(zonesLayer);
+    const tip = destPoint(center.lat, center.lon, lay, brg);
+    L.marker([tip.lat, tip.lon], {
+      icon: L.divIcon({className:'map-label', html:`Layup ${lay} m`, iconSize:[80,22], iconAnchor:[40,14]})
+    }).addTo(zonesLayer);
+  }
+}
+document.getElementById('showZones').addEventListener('change', zonesRebuild);
+document.getElementById('layupDist').addEventListener('change', zonesRebuild);
+
+/* ================== SCORE ================== */
+function renderScorecard(){
+  const box=document.getElementById('scoreBox'); box.innerHTML='';
+  let tot=0, parTot=0;
+  S.holes.forEach(h=>{
+    const s=S.scores[h.id]?.strokes;
+    const dv=(s!=null)? s-h.par : null;
+    const div=document.createElement('div'); div.className='item';
+    div.innerHTML=`<div><b>${h.name}</b> • Par ${h.par}</div>
+      <div>${s!=null? s : '–'} ${dv!=null? `<span class="small muted">(${fmtVs(dv)})</span>`:''}</div>`;
+    box.appendChild(div);
+    if(s!=null){ tot+=s; parTot+=h.par; }
+  });
+  document.getElementById('scoreTotal').textContent= tot||'–';
+  document.getElementById('vsPar').textContent = parTot? fmtVs(tot-parTot):'–';
+}
+document.getElementById('resetScores').onclick=()=>{ if(confirm('Clear all scores?')){ S.scores={}; saveAll(); renderScorecard(); } };
+function fmtVs(n){ return n>0?`+${n}`:(n<0?`${n}`:'E'); }
+
+/* ================== STORAGE ================== */
+function saveAll(){
+  localStorage.setItem(LS.clubs, JSON.stringify(S.clubs));
+  localStorage.setItem(LS.holes, JSON.stringify(S.holes));
+  localStorage.setItem(LS.scores, JSON.stringify(S.scores));
+  if(S.course) localStorage.setItem(LS.course, JSON.stringify(S.course));
+}
+function loadAll(){
+  try{
+    S.clubs = JSON.parse(localStorage.getItem(LS.clubs)||'[]');
+    S.holes = JSON.parse(localStorage.getItem(LS.holes)||'[]');
+    S.scores = JSON.parse(localStorage.getItem(LS.scores)||'{}');
+    S.course = JSON.parse(localStorage.getItem(LS.course)||'null');
+  }catch(e){}
+}
+
+/* ================== INIT ================== */
+loadAll(); renderClubs(); renderPlayHoleSelect(); renderSelectedCourse(); renderScorecard();
+</script>
+</body>
+</html>
